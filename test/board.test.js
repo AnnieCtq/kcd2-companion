@@ -4,12 +4,12 @@ const Board = require("../board.js");
 
 test("the loop has the advertised number of steps", () => {
   assert.strictEqual(Board.steps.length, Board.STEPS);
-  assert.ok(Board.STEPS >= 100);
+  assert.strictEqual(Board.STEPS, 175); // Start and the 174 circles painted on the map
 });
 
 test("steps never touch each other", () => {
   const s = Board.steps;
-  const gap = Board.STEP_R * 2 + 8;
+  const gap = Board.STEP_R * 1.6; // painted circles sit close in a few places
   for (let i = 0; i < s.length; i++) {
     for (let j = i + 1; j < s.length; j++) {
       const d = Math.hypot(s[i].x - s[j].x, s[i].y - s[j].y);
@@ -20,7 +20,7 @@ test("steps never touch each other", () => {
 
 test("steps stay inside the map border", () => {
   for (const p of Board.steps) {
-    assert.ok(p.x > 60 && p.x < Board.W - 60 && p.y > 60 && p.y < Board.H - 60, `step ${p.i} is off the map`);
+    assert.ok(p.x > 20 && p.x < Board.W - 20 && p.y > 20 && p.y < Board.H - 20, `step ${p.i} is off the map`);
   }
 });
 
@@ -42,11 +42,21 @@ test("dice roll in range", () => {
   }
 });
 
-test("the map renders the same every time and has no actions on the steps", () => {
-  const a = Board.svg({ standalone: true });
-  assert.strictEqual(a, Board.svg({ standalone: true }));
+test("the map shows the painting with layers for trails and tokens", () => {
+  const a = Board.svg({ tokens: true });
   assert.ok(a.startsWith("<svg"));
-  assert.ok(!Board.svg({ numbers: false }).includes('class="num"'));
+  assert.ok(a.includes(Board.ART.src));
+  assert.ok(a.includes('class="tokens"') && a.includes('class="trails"'));
+});
+
+test("one step never jumps far, except behind Kuttenberg and over the bridge", () => {
+  const s = Board.steps;
+  const long = [];
+  for (let i = 0; i < s.length; i++) {
+    const q = s[(i + 1) % s.length];
+    if (Math.hypot(q.x - s[i].x, q.y - s[i].y) > 70) long.push(i);
+  }
+  assert.ok(long.length <= 2, `unexpected long steps after ${long.join(", ")}`);
 });
 
 test("tokens sharing a step fan out", () => {

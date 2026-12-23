@@ -85,7 +85,7 @@
 
   let state = load();
   const VIEW_KEY = "kcd2-view";
-  let ui = { tab: "campaign", selectedClues: new Set(), view: readView(), night: false, tokenAt: {}, follow: true };
+  let ui = { tab: "campaign", selectedClues: new Set(), view: readView(), tokenAt: {}, follow: true };
   function readView() { try { return localStorage.getItem(VIEW_KEY) || null; } catch (e) { return null; } }
   const undoStack = [];
 
@@ -1289,14 +1289,13 @@
     if (a === "take-seat") { if (!window.Sync || !window.Sync.claim({ playerId: el.dataset.player })) toast("Not connected to the table yet"); return; }
     if (a === "leave-seat") { setView(null); if (window.Sync) window.Sync.claim({ release: true }); return; }
     if (a === "toggle-follow") { ui.follow = !ui.follow; render(); return; }
-    if (a === "toggle-night") { ui.night = !ui.night; render(); return; }
     if (a === "switch-mode") {
       const to = state.mode === "screen" ? "physical" : "screen";
       if (to === "screen" && liveRole() !== "guest") setView("table");
       commit(to === "screen" ? "The map moves to the screen" : "The map moves to the table", (st) => { st.mode = to; st.started = true; });
       return;
     }
-    if (a === "map-download") { download("silver-road-board.svg", window.Board.svg({ standalone: true, night: ui.night }), "image/svg+xml"); return; }
+    if (a === "map-download") { const l = document.createElement("a"); l.href = window.Board.ART.src; l.download = "silver-road-board.jpg"; document.body.appendChild(l); l.click(); l.remove(); return; }
     if (a === "map-print") { printMap(); return; }
     if (a === "table-retry") { ui.autoHosted = false; render(); return; }
     if (a === "next-round") {
@@ -1793,7 +1792,7 @@
       <div class="phone">
         <div class="card phone-head" style="--pc:${esc(mine.color)}">
           <div class="phone-name"><span class="token-dot" style="background:${esc(mine.color)}">${esc(mine.name.trim()[0] || "?").toUpperCase()}</span>${esc(mine.name)}</div>
-          <div class="muted">${statusLabel(state.status)} · Round ${state.round} · Step ${stepOf(mine.id)} of ${window.Board.STEPS}${state.laps[mine.id] ? ` · Lap ${state.laps[mine.id] + 1}` : ""}</div>
+          <div class="muted">${statusLabel(state.status)} · Round ${state.round} · Step ${stepOf(mine.id)} of ${window.Board.STEPS - 1}${state.laps[mine.id] ? ` · Lap ${state.laps[mine.id] + 1}` : ""}</div>
         </div>
         <div class="card phone-turn">${turn}</div>
         <div class="stat-grid">
@@ -1839,9 +1838,9 @@
   function renderTable() {
     const root = $("#table");
     const mapEl = $(".table-map", root);
-    const key = ui.night ? "night" : "day";
+    const key = "art";
     if (ui.mapDrawn !== key) {
-      mapEl.innerHTML = window.Board.svg({ tokens: true, night: ui.night });
+      mapEl.innerHTML = window.Board.svg({ tokens: true });
       ui.mapDrawn = key;
       ui.tokenAt = {};
       ui.camera = null;
@@ -1885,7 +1884,7 @@
       return `<li class="${turnHere ? "turn" : ""}">
         <span class="token-dot" style="background:${esc(p.color)}">${esc((p.name.trim()[0] || "?").toUpperCase())}</span>
         <span class="tp-name">${esc(p.name)}<span class="tp-sub">${here ? '<span class="on">● phone connected</span>' : p.deviceId ? '<span class="off">○ phone away</span>' : '<span class="off">no phone</span>'}</span>
-          ${state.started ? `<span class="tp-step">Step <strong>${stepOf(p.id)}</strong> / ${window.Board.STEPS} · lap ${(Number(state.laps[p.id]) || 0) + 1}${state.moves[p.id] ? ` · last move +${state.moves[p.id].total}` : ""}</span>
+          ${state.started ? `<span class="tp-step">Step <strong>${stepOf(p.id)}</strong> / ${window.Board.STEPS - 1} · lap ${(Number(state.laps[p.id]) || 0) + 1}${state.moves[p.id] ? ` · last move +${state.moves[p.id].total}` : ""}</span>
           <span class="tp-bar"><span style="width:${(stepOf(p.id) / window.Board.STEPS * 100).toFixed(1)}%;background:${esc(p.color)}"></span></span>` : ""}</span>
         <span class="tp-num" title="Groschen">${fmt(economy(p.id).balance)}<small>gr</small></span>
         <span class="tp-num" title="Glory">${gloryOf(p.id)}<small>♛</small></span>
@@ -1934,9 +1933,8 @@
       <div class="table-foot">
         <button class="link" data-action="set-view" data-view="companion" ${state.players.length ? "" : "disabled"}>Companion</button>
         ${state.started ? `<button class="link" data-action="toggle-follow">${ui.follow ? "Show the whole map" : "Follow the turn"}</button>` : ""}
-        <button class="link" data-action="toggle-night">${ui.night ? "Day map" : "Night map"}</button>
         <button class="link" data-action="map-print">Print the map</button>
-        <button class="link" data-action="map-download">Download map (SVG)</button>
+        <button class="link" data-action="map-download">Download the map picture</button>
         <button class="link" data-action="open-live">Live play</button>
         <button class="link" data-action="open-guide">Guide</button>
       </div>`;
@@ -2019,7 +2017,7 @@
     let target = [0, 0, B.W, B.H];
     const cur = currentPlayer();
     if (ui.follow && state.started && cur && !isEnded()) {
-      const w = B.W * 0.5, h = B.H * 0.5;
+      const w = B.W * 0.65, h = B.H * 0.65;
       const pt = B.steps[ui.tokenAt[cur.id] || 0];
       target = [Math.min(Math.max(pt.x - w / 2, 0), B.W - w), Math.min(Math.max(pt.y - h / 2, 0), B.H - h), w, h];
     }
@@ -2040,11 +2038,12 @@
     const w = window.open("", "_blank");
     if (!w) { toast("Allow pop-ups to print the map"); return; }
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>The Silver Road board</title>
-      <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=IM+Fell+English:ital@0;1&display=block" rel="stylesheet">
-      <style>@page{size:landscape;margin:8mm}html,body{margin:0;height:100%}svg{display:block;width:100%;height:100%}</style></head>
-      <body>${window.Board.svg({ night: ui.night })}</body></html>`);
+      <style>@page{size:landscape;margin:6mm}html,body{margin:0;height:100%}img{display:block;width:100%;height:100%;object-fit:contain}</style></head>
+      <body><img src="${new URL(window.Board.ART.src, location.href).href}" alt="The Silver Road board"></body></html>`);
     w.document.close();
-    w.addEventListener("load", () => w.document.fonts.ready.then(() => { w.focus(); w.print(); }));
+    const img = w.document.querySelector("img");
+    const go = () => { w.focus(); w.print(); };
+    if (img.complete) go(); else img.addEventListener("load", go);
   }
 
   // ---------- live play ----------
