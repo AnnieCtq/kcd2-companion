@@ -11,21 +11,26 @@
 (function (root) {
   "use strict";
 
-  const W = 2400;           // drawing units; the ratio matches A-series paper (√2)
-  const H = 1697;
-  const STEPS = 120;        // number of steps round the loop, Start included
+  // The layout below is drawn on a 2400 × 1697 sketch and blown up by S, so the road
+  // gets longer while the steps, towns and lettering keep their size.
+  const S = 1.5;
+  const K = 1.4;            // towns, banners, the title and the compass are drawn a little larger
+  const W = 2400 * S;       // drawing units; the ratio matches A-series paper (√2)
+  const H = Math.round(1697 * S);
+  const STEPS = 180;        // number of steps round the loop, Start included
   const STEP_R = 27;        // radius of one step
   const DICE = { count: 2, sides: 6 }; // the default movement roll
 
   // The road: a closed loop through these points, Start first.
-  const ROUTE = [
+  const up = (pts) => pts.map(([x, y]) => [x * S, y * S]);
+  const ROUTE = up([
     [230, 1430], [170, 1180], [250, 960], [180, 730], [240, 500], [210, 300], [380, 175],
     [640, 190], [800, 330], [760, 560], [900, 760], [1100, 700], [1130, 470], [1060, 270],
     [1230, 160], [1500, 190], [1640, 360], [1560, 560], [1700, 720], [1930, 660], [1960, 420],
     [2000, 210], [2220, 260], [2240, 560], [2150, 820], [2230, 1080], [2170, 1380], [1940, 1520],
     [1700, 1420], [1620, 1170], [1430, 1060], [1250, 1160], [1220, 1420], [1010, 1530],
     [780, 1420], [720, 1170], [560, 1050], [420, 1200], [470, 1460], [340, 1540],
-  ];
+  ]);
 
   // Places drawn beside the road, in drawing units.
   const PLACES = [
@@ -36,11 +41,11 @@
     { name: "Semine", sub: "hunting lodge", kind: "church", x: 900, y: 600 },
     { name: "Sedletz", sub: "abbey & bone chapel", kind: "church", x: 1240, y: 290 },
     { name: "Bandit Ruins", sub: "best passed at noon", kind: "ruin", x: 1770, y: 320 },
-    { name: "Kuttenberg", sub: "silver city of the realm", kind: "city", x: 2030, y: 590 },
+    { name: "Kuttenberg", sub: "silver city of the realm", kind: "city", x: 2050, y: 590 },
     { name: "Maleshov", sub: "fortified manor", kind: "castle", x: 1840, y: 900 },
     { name: "Silver Mines", sub: "deep shafts, deeper debts", kind: "mine", x: 1980, y: 1360 },
     { name: "Nomad Camp", sub: "Cuman horse traders", kind: "camp", x: 870, y: 1160 },
-  ];
+  ].map((p) => Object.assign(p, { x: p.x * S, y: p.y * S }));
 
   // ---------- geometry ----------
 
@@ -110,7 +115,7 @@
   // Where each token sits on its step, fanned out when several share one.
   function tokenOffsets(count) {
     if (count <= 1) return [[0, 0]];
-    const r = STEP_R * 0.62;
+    const r = STEP_R * 1.05;
     return Array.from({ length: count }, (_, k) => {
       const a = -Math.PI / 2 + (k * 2 * Math.PI) / count;
       return [round1(Math.cos(a) * r), round1(Math.sin(a) * r)];
@@ -151,15 +156,15 @@
   const placePoint = (p) => [p.x, p.y];
 
   // Areas kept clear of trees and hills: places, the title, the compass.
-  const TITLE = { x: 1150, y: 900, w: 560, h: 150 };
-  const COMPASS = { x: 2280, y: 1575 };
+  const TITLE = { x: 1150 * S, y: 900 * S, w: 560, h: 150 };
+  const COMPASS = { x: 2280 * S, y: 1575 * S };
   const keepClear = () => [
-    ...PLACES.map((p) => { const [x, y] = placePoint(p); return { x, y: y + 20, r: p.kind === "city" ? 170 : 110 }; }),
-    { x: TITLE.x, y: TITLE.y, r: 300 },
-    { x: COMPASS.x, y: COMPASS.y, r: 90 },
+    ...PLACES.map((p) => { const [x, y] = placePoint(p); return { x, y: y + 20 * K, r: (p.kind === "city" ? 170 : 110) * K }; }),
+    { x: TITLE.x, y: TITLE.y, r: 300 * K }, { x: 955 * S, y: 430 * S, r: 90 },
+    { x: COMPASS.x, y: COMPASS.y, r: 90 * K },
   ];
-  const RIVER = [[1040, -30], [990, 180], [1180, 330], [1000, 560], [1020, 860], [1300, 820], [1420, 920], [1330, 1200], [1450, 1450], [1400, 1740]];
-  const PONDS = [[560, 760, 80, 40], [1880, 1100, 70, 34]];
+  const RIVER = up([[1040, -30], [990, 180], [1180, 330], [1000, 560], [1020, 860], [1300, 820], [1420, 920], [1330, 1200], [1450, 1450], [1400, 1740]]);
+  const PONDS = [[560, 760, 80, 40], [1880, 1100, 70, 34]].map(([x, y, rx, ry]) => [x * S, y * S, rx * S, ry * S]);
   function distToSegs(x, y, pts) {
     let best = Infinity;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -190,7 +195,7 @@
 
   function banner(x, y, label, sub) {
     const w = label.length * 13 + 36;
-    let out = `<g transform="translate(${f1(x)},${f1(y)})">`;
+    let out = `<g transform="translate(${f1(x)},${f1(y)}) scale(${K})">`;
     out += `<path d="M${-w / 2 - 16},5 l12,-10 l0,22 l-12,-2 l10,-5z M${w / 2 + 16},5 l-12,-10 l0,22 l12,-2 l-10,-5z" fill="var(--ink2)" ${ink} stroke-width="1"/>`;
     out += `<rect x="${-w / 2}" y="-14" width="${w}" height="32" rx="4" fill="var(--paper)" ${ink} stroke-width="1.8"/>`;
     out += `<text x="0" y="9" font-size="23" text-anchor="middle" class="sc">${escXml(label)}</text>`;
@@ -204,7 +209,7 @@
 
   function placeSvg(p) {
     const [x, y] = placePoint(p);
-    let g = `<g transform="translate(${f1(x)},${f1(y)})" filter="url(#shadow)">`;
+    let g = `<g transform="translate(${f1(x)},${f1(y)}) scale(${K})" filter="url(#shadow)">`;
     const st = `fill="var(--paper)" ${ink} stroke-width="2.4" stroke-linejoin="round"`;
     if (p.kind === "castle") {
       g += `<g transform="scale(1.25)"><path d="M-46,10 L-30,-24 L-14,-6 L0,-30 L18,-8 L30,-20 L46,10Z" fill="var(--hill)" ${ink} stroke-width="2"/>`;
@@ -242,7 +247,7 @@
       });
     }
     g += "</g>";
-    const by = p.kind === "city" ? y + 120 : y + 50;
+    const by = p.kind === "city" ? y + 120 * K : y + 50 * K;
     return g + banner(x, by, p.name, p.sub);
   }
 
@@ -250,7 +255,7 @@
     const rnd = rng(7);
     let back = "";
     // field patches
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 120 * S * S; i++) {
       const x = 80 + rnd() * (W - 160), y = 80 + rnd() * (H - 160);
       const w = 40 + rnd() * 80, h = 24 + rnd() * 50, rot = rnd() * 60 - 30;
       if (distToRoad(x + w / 2, y + h / 2) < 70 || !clearOf(x, y, 20)) continue;
@@ -262,21 +267,21 @@
     const rd = pathD(RIVER, false);
     back += `<path d="${rd}" fill="none" stroke="var(--water2)" stroke-width="40" stroke-linecap="round" filter="url(#rough)"/>`;
     back += `<path d="${rd}" fill="none" stroke="var(--water)" stroke-width="30" stroke-linecap="round" filter="url(#rough)"/>`;
-    back += `<text x="955" y="430" font-size="22" font-style="italic" text-anchor="middle" transform="rotate(-62 955 430)" opacity=".85">River Sázava</text>`;
+    back += `<text x="${955 * S}" y="${430 * S}" font-size="24" font-style="italic" text-anchor="middle" transform="rotate(-62 ${955 * S} ${430 * S})" opacity=".85">River Sázava</text>`;
     // ponds
     PONDS.forEach(([cx, cy, rx, ry]) => {
       back += `<ellipse cx="${cx}" cy="${cy}" rx="${rx + 6}" ry="${ry + 6}" fill="var(--water2)" filter="url(#rough)"/><ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="var(--water)" filter="url(#rough)"/>`;
       for (let i = 0; i < 5; i++) back += `<path d="M${f1(cx - rx * 0.5 + rnd() * rx * 0.6)},${f1(cy - ry * 0.5 + i * ry * 0.25)} q10,-5 20,0" stroke="var(--paper)" stroke-width="1.2" fill="none" opacity=".6"/>`;
     });
-    back += `<text x="560" y="705" font-size="19" font-style="italic" text-anchor="middle" class="halo">Vidlák Pond</text>`;
-    back += `<text x="1880" y="1040" font-size="19" font-style="italic" text-anchor="middle" class="halo">Pike Ponds</text>`;
+    back += `<text x="${560 * S}" y="${705 * S}" font-size="26" font-style="italic" text-anchor="middle" class="halo">Vidlák Pond</text>`;
+    back += `<text x="${1880 * S}" y="${1040 * S}" font-size="26" font-style="italic" text-anchor="middle" class="halo">Pike Ponds</text>`;
 
     // hills, mostly in the north-west and round the mines
     const hills = [];
-    for (let i = 0; i < 400 && hills.length < 70; i++) {
+    for (let i = 0; i < 400 * S * S && hills.length < 70 * S * S; i++) {
       const inMines = i % 3 === 0;
-      const x = inMines ? 1900 + rnd() * 460 : 60 + rnd() * (W - 120);
-      const y = inMines ? 850 + rnd() * 500 : 60 + rnd() * (H - 120);
+      const x = inMines ? (1900 + rnd() * 460) * S : 60 + rnd() * (W - 120);
+      const y = inMines ? (850 + rnd() * 500) * S : 60 + rnd() * (H - 120);
       const s = 20 + rnd() * 22;
       if (distToRoad(x, y) < STEP_R + s + 22 || !clearOf(x, y, s)) continue;
       if (x > W - 90 || y > H - 70) continue;
@@ -285,7 +290,8 @@
     // forests
     const trees = [];
     const forests = [[640, 420, 150, 90, 70], [420, 860, 160, 110, 90], [1350, 380, 150, 110, 80], [1800, 1250, 150, 100, 70], [990, 1180, 160, 110, 90], [120, 1580, 70, 50, 16], [1820, 110, 140, 50, 30], [1240, 640, 70, 50, 20]];
-    forests.forEach(([cx, cy, rx, ry, n]) => {
+    forests.forEach(([cx0, cy0, rx0, ry0, n0]) => {
+      const [cx, cy, rx, ry, n] = [cx0 * S, cy0 * S, rx0 * S, ry0 * S, Math.round(n0 * S * S)];
       for (let i = 0; i < n; i++) {
         const a = rnd() * 6.283, r = Math.sqrt(rnd());
         const x = cx + Math.cos(a) * rx * r, y = cy + Math.sin(a) * ry * r, s = 9 + rnd() * 6;
@@ -300,7 +306,7 @@
 
   function title() {
     const { x, y, w, h } = TITLE;
-    return `<g transform="translate(${x - w / 2},${y - h / 2})">` +
+    return `<g transform="translate(${x - (w * K) / 2},${y - (h * K) / 2}) scale(${K})">` +
       `<rect width="${w}" height="${h}" fill="var(--paper)" ${ink} stroke-width="3.5"/>` +
       `<rect x="9" y="9" width="${w - 18}" height="${h - 18}" fill="none" ${ink} stroke-width="1.2"/>` +
       `<text x="${w / 2}" y="78" font-size="58" text-anchor="middle" class="ttl" style="fill:var(--title)">The Silver Road</text>` +
@@ -309,7 +315,7 @@
 
   function compass() {
     const { x, y } = COMPASS;
-    let g = `<g transform="translate(${x},${y})"><circle r="64" fill="none" ${ink} stroke-width="1.8"/><circle r="55" fill="none" ${ink} stroke-width="1"/>`;
+    let g = `<g transform="translate(${x},${y}) scale(${K})"><circle r="64" fill="none" ${ink} stroke-width="1.8"/><circle r="55" fill="none" ${ink} stroke-width="1"/>`;
     for (let a = 0; a < 8; a++) {
       const big = a % 2 === 0, r = big ? 72 : 42, wdt = big ? 10 : 7;
       g += `<path d="M0,${-r} L${wdt},0 L0,0Z" fill="var(--ink)" transform="rotate(${a * 45})"/><path d="M0,${-r} L${-wdt},0 L0,0Z" fill="var(--paper)" ${ink} stroke-width="1" transform="rotate(${a * 45})"/>`;
@@ -352,6 +358,8 @@
     .bd .num{font-family:Georgia,serif;fill:var(--ink2);opacity:.7}
     .bd .halo{paint-order:stroke;stroke:var(--paper);stroke-width:5px;stroke-linejoin:round}
     .bd .tok{transition:transform .22s ease-out}
+    .bd .trail{pointer-events:none}
+    .bd .tok .badge{font-family:Georgia,serif;font-size:24px;font-weight:700;fill:#2b2118;stroke:none}
     .bd .tok text{font-family:'Cinzel',Georgia,serif;font-weight:700;fill:#fff;paint-order:stroke;stroke:rgba(0,0,0,.45);stroke-width:2px}`;
 
   /* The whole map as an SVG string.
@@ -377,18 +385,35 @@
       title() + compass() +
       `<rect x="18" y="18" width="${W - 36}" height="${H - 36}" fill="none" ${ink} stroke-width="8"/>` +
       `<rect x="32" y="32" width="${W - 64}" height="${H - 64}" fill="none" ${ink} stroke-width="2"/>` +
-      (opts.tokens ? `<g class="tokens"></g>` : "") +
+      (opts.tokens ? `<g class="trails"></g><g class="tokens"></g>` : "") +
       `</svg>`;
   }
 
   // One token's markup; the app moves it by changing its transform.
   function tokenSvg(p) {
     const initial = escXml((String(p.name || "?").trim()[0] || "?").toUpperCase());
-    return `<g class="tok" data-pid="${escXml(p.id)}"><circle r="19" fill="${escXml(p.color)}" stroke="#fff" stroke-width="4" filter="url(#shadow)"/>` +
-      `<text y="7" font-size="20" text-anchor="middle">${initial}</text></g>`;
+    return `<g class="tok" data-pid="${escXml(p.id)}"><circle r="30" fill="${escXml(p.color)}" stroke="#fff" stroke-width="6" filter="url(#shadow)"/>` +
+      `<text y="11" font-size="32" text-anchor="middle">${initial}</text>` +
+      `<g class="tag" transform="translate(0,-54)"><rect x="-28" y="-17" width="56" height="32" rx="16" fill="#fff8e6" stroke="${escXml(p.color)}" stroke-width="4"/><text class="badge" y="8" text-anchor="middle">0</text></g></g>`;
   }
 
-  const api = { W, H, STEPS, STEP_R, DICE, ROUTE, PLACES, steps: STEP_POINTS, loopLength: LOOP_LENGTH, advance, rollDice, tokenOffsets, svg, tokenSvg };
+  // Rings on the steps a player walked on their last move, so the table can see where everyone went.
+  function trailSvg(color, from, to, strong) {
+    const pts = advance(from, (to - from + STEPS) % STEPS).path;
+    if (!pts.length) return "";
+    const c = escXml(color);
+    let out = `<g class="trail" opacity="${strong ? 0.95 : 0.55}">`;
+    const start = STEP_POINTS[from];
+    out += `<circle cx="${start.x}" cy="${start.y}" r="${STEP_R + 5}" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="6 7"/>`;
+    pts.forEach((i, k) => {
+      const q = STEP_POINTS[i];
+      const last = k === pts.length - 1;
+      out += `<circle cx="${q.x}" cy="${q.y}" r="${STEP_R + (last ? 9 : 5)}" fill="${last ? c : "none"}" fill-opacity="${last ? 0.3 : 0}" stroke="${c}" stroke-width="${last ? 9 : 6}"/>`;
+    });
+    return out + "</g>";
+  }
+
+  const api = { W, H, STEPS, STEP_R, DICE, ROUTE, PLACES, steps: STEP_POINTS, loopLength: LOOP_LENGTH, advance, rollDice, tokenOffsets, svg, tokenSvg, trailSvg };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Board = api;
 })(typeof window !== "undefined" ? window : globalThis);

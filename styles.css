@@ -418,6 +418,9 @@ body[data-view="phone"] .motto { display: none; }
 .tp-name { font-weight: 700; display: grid; }
 .tp-sub { font-weight: 400; font-size: .8rem; color: var(--ink-soft); }
 .tp-sub .on { color: var(--green); }
+.tp-step { font-weight: 400; font-size: .85rem; }
+.tp-bar { display: block; height: 5px; margin-top: 4px; background: var(--paper); border: 1px solid var(--rule); border-radius: 3px; overflow: hidden; }
+.tp-bar span { display: block; height: 100%; }
 .tp-num { font-family: var(--display); font-weight: 700; text-align: right; min-width: 3.2em; }
 .tp-num small { font-size: .7rem; margin-left: 2px; color: var(--ink-soft); }
 .turn-box { text-align: center; border-top: 6px solid var(--pc); background: var(--paper-2); border-radius: var(--radius); padding: 10px; }

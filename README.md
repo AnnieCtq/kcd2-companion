@@ -8,10 +8,10 @@ Open `index.html` in a browser. No install or build step; everything is saved in
 
 Choose at setup where the map is:
 
-- **On a screen:** a PC or TV shows the big Silver Road map (`board.js`) with a QR code. Players scan it, type their name and appear on the table screen with a "phone connected" dot. Press **Start the journey**. On your turn your phone rolls 2d6 (or takes your real dice total), your token walks along the road on the big screen, and you draw a scenario card. Each phone shows that player's Groschen, Glory, clues, weapon and armour.
-- **On the table:** play on the printed map with real pieces. Phones can still join through *Play together live*, roll and draw cards; they tell you how many steps to move instead of moving a token.
+- **On a screen:** a PC or TV shows the big Silver Road map (`board.js`) with a QR code. Players scan it, type their name and appear on the table screen with a "phone connected" dot. Press **Start the journey**. On your turn your phone rolls 2d6 (or takes your real dice total), your token walks along the road on the big screen (it shows your step number and leaves a trail of rings), and you draw a scenario card. Each phone shows that player's Groschen, Glory, clues, weapon and armour.
+- **On the table:** play on the printed map with real pieces. Phones can still join through *Play together live*, roll and draw cards; they tell you how many steps to move and which step to land on. Open **Map tracker** on a PC to follow everyone's position on the same map, and use *Move a token by hand* to match the table.
 
-The board is one loop of 120 blank steps (every tenth has a double ring). Steps carry no actions on purpose: the scenario cards decide what happens. The table screen can print the map or download it as SVG, and the same drawing is used for both modes.
+The board is one loop of 180 blank steps (every tenth has a double ring), about 26 turns per lap with 2d6. Steps carry no actions on purpose: the scenario cards decide what happens. On the PC each token shows its step number, each player's last move is drawn as a trail of rings, and the map zooms in on whoever's turn it is (*Show the whole map* zooms out). The table screen can print the map or download it as SVG, and the same drawing is used for both modes.
 
 ## What it tracks
 
