@@ -70,12 +70,23 @@
       round: 1,
       kit: {},      // playerId -> { weapon, armour } ids from gear.js
       combat: null, // the fight in progress, shared with every phone
+      // the board (board.js): "screen" = the map is on the PC, "physical" = a printed map on the table
+      mode: null,
+      started: true,  // false while the table screen waits for phones to join
+      positions: {},  // playerId -> step on the board
+      laps: {},       // playerId -> times round the loop
+      turn: 0,        // index into players of whose turn it is
+      turnPhase: "roll", // "roll" or "moved"
+      lastMove: null,
+      moves: {},      // playerId -> that player's latest move { from, to, total, ts }, drawn as a trail on the map
       log: [],
     };
   }
 
   let state = load();
-  let ui = { tab: "campaign", selectedClues: new Set() };
+  const VIEW_KEY = "kcd2-view";
+  let ui = { tab: "campaign", selectedClues: new Set(), view: readView(), tokenAt: {}, follow: true };
+  function readView() { try { return localStorage.getItem(VIEW_KEY) || null; } catch (e) { return null; } }
   const undoStack = [];
 
   function load() {
@@ -193,23 +204,37 @@
 
   function render() {
     const app = $("#app");
-    if (!state.players.length) { app.innerHTML = renderSetup(); return; }
-    app.innerHTML = renderBanner() + renderTabs() + `<section class="panel" role="tabpanel">${renderPanel()}</section>`;
+    const view = currentView();
+    document.body.dataset.view = view;
+    $("#table").hidden = view !== "table";
+    if (view === "setup") { app.innerHTML = renderSetup(); return; }
+    if (view === "table") { app.innerHTML = ""; renderTable(); return; }
+    if (view === "phone") { app.innerHTML = renderViewBar(view) + renderPhone(); return; }
+    app.innerHTML = renderViewBar(view) + renderBanner() + renderTabs() + `<section class="panel" role="tabpanel">${renderPanel()}</section>`;
   }
 
   function renderSetup() {
     const rows = [0, 1, 2, 3].map((i) => `
       <div class="player-row">
         <input type="color" name="color${i}" value="${COLORS[i]}" aria-label="Player ${i + 1} colour">
-        <input name="name${i}" placeholder="${i < 2 ? "Player " + (i + 1) : "Player " + (i + 1) + " (optional)"}" ${i < 2 ? "required" : ""} maxlength="30">
+        <input name="name${i}" placeholder="Player ${i + 1}${i < 2 ? "" : " (optional)"}" maxlength="30">
         <input type="number" name="cash${i}" value="${DEFAULT_START_CASH}" min="0" step="10" aria-label="Starting Groschen">
         <span class="muted">gr</span>
       </div>`).join("");
     return `
       <div class="card" style="margin:20px auto;max-width:640px">
         <h2>Gather the party</h2>
-        <p class="note">Two to four players. Everyone starts with ${fmt(DEFAULT_START_CASH)} Groschen unless you change it.</p>
         <form data-form="setup">
+          <fieldset class="mode-pick">
+            <legend>Where is the map?</legend>
+            <label class="mode-card"><input type="radio" name="mode" value="screen" checked>
+              <span class="mode-title">On a screen</span>
+              <span class="mode-text">This PC or TV shows the big map and moves the tokens. Each player joins with their phone to roll, draw cards and see their own Groschen, Glory and gear. Names below are optional: players can add themselves from their phones.</span></label>
+            <label class="mode-card"><input type="radio" name="mode" value="physical">
+              <span class="mode-title">On the table</span>
+              <span class="mode-text">You play on the printed map with real pieces. The phones still roll, draw cards and keep everyone's records.</span></label>
+          </fieldset>
+          <p class="note">Two to four players. Everyone starts with ${fmt(DEFAULT_START_CASH)} Groschen unless you change it.</p>
           ${rows}
           <div class="row" style="justify-content:flex-end;margin-top:12px">
             <button class="btn" type="submit">Begin Chapter I</button>
@@ -1257,6 +1282,22 @@
     }
     if (a === "close-guide") { $("#guide").close(); return; }
     if (a === "draw-card") { drawCard(el.dataset.player); return; }
+    if (a === "set-view") { setView(el.dataset.view); render(); return; }
+    if (a === "roll-move") { const r = window.Board.rollDice(); moveCurrent(r.total, r.faces); return; }
+    if (a === "end-turn") { endTurn(); return; }
+    if (a === "start-journey") { startJourney(); return; }
+    if (a === "take-seat") { if (!window.Sync || !window.Sync.claim({ playerId: el.dataset.player })) toast("Not connected to the table yet"); return; }
+    if (a === "leave-seat") { setView(null); if (window.Sync) window.Sync.claim({ release: true }); return; }
+    if (a === "toggle-follow") { ui.follow = !ui.follow; render(); return; }
+    if (a === "switch-mode") {
+      const to = state.mode === "screen" ? "physical" : "screen";
+      if (to === "screen" && liveRole() !== "guest") setView("table");
+      commit(to === "screen" ? "The map moves to the screen" : "The map moves to the table", (st) => { st.mode = to; st.started = true; });
+      return;
+    }
+    if (a === "map-download") { const l = document.createElement("a"); l.href = window.Board.ART.src; l.download = "silver-road-board.jpg"; document.body.appendChild(l); l.click(); l.remove(); return; }
+    if (a === "map-print") { printMap(); return; }
+    if (a === "table-retry") { ui.autoHosted = false; render(); return; }
     if (a === "next-round") {
       const next = state.round + 1;
       const opens = next % merchantEvery() === 0;
@@ -1389,6 +1430,7 @@
     if (kind === "live-join") {
       if (state.players.length && !confirm("Joining replaces the game on this phone with the host's game. Continue?")) return;
       ui.joinCode = "";
+      ui.closeLiveOnJoin = true;
       window.Sync.join(f.code);
       return;
     }
@@ -1397,8 +1439,52 @@
       const players = [0, 1, 2, 3]
         .map((i) => ({ id: uid(), name: (f["name" + i] || "").trim(), color: f["color" + i], startCash: Math.max(0, Number(f["cash" + i]) || 0) }))
         .filter((p) => p.name);
-      if (players.length < 2) { toast("At least two players are needed"); return; }
-      commit(`The party gathers: ${players.map((p) => p.name).join(", ")}`, (st) => { st.players = players; st.createdAt = Date.now(); });
+      const mode = f.mode === "physical" ? "physical" : "screen";
+      if (mode === "physical" && players.length < 2) { toast("At least two players are needed"); return; }
+      const text = players.length ? `The party gathers: ${players.map((p) => p.name).join(", ")}` : "The table is set. Waiting for players to join";
+      setView(mode === "screen" ? "table" : null);
+      commit(text, (st) => {
+        st.players = players;
+        st.createdAt = Date.now();
+        st.mode = mode;
+        st.started = mode === "physical";
+        st.positions = Object.fromEntries(players.map((p) => [p.id, 0]));
+        st.turn = 0;
+        st.turnPhase = "roll";
+      });
+      return;
+    }
+
+    if (kind === "seat-new") {
+      const name = (f.name || "").trim();
+      if (!name) return;
+      if (!window.Sync || !window.Sync.claim({ name, color: f.color })) toast("Not connected to the table yet");
+      return;
+    }
+
+    if (kind === "table-add") {
+      const name = (f.name || "").trim();
+      if (!name) return;
+      claimSeat({ name, color: f.color, deviceId: null });
+      return;
+    }
+
+    if (kind === "set-step") {
+      const to = Math.trunc(Number(f.step));
+      const pid = f.playerId;
+      if (!player(pid) || !(to >= 0 && to < window.Board.STEPS)) { toast(`Enter a step from 0 to ${window.Board.STEPS - 1}`); return; }
+      const from = stepOf(pid);
+      commit(`${pname(pid)} is moved from step ${from} to step ${to}`, (st) => {
+        st.positions[pid] = to;
+        st.moves = Object.assign({}, st.moves, { [pid]: { from, to, total: (to - from + window.Board.STEPS) % window.Board.STEPS, ts: Date.now(), manual: true } });
+      });
+      return;
+    }
+
+    if (kind === "manual-move") {
+      const total = Math.trunc(Number(f.total));
+      if (!(total >= 1 && total <= 60)) { toast("Enter the total on the dice"); return; }
+      moveCurrent(total, null);
       return;
     }
 
@@ -1503,17 +1589,475 @@
   const observer = new MutationObserver(() => syncPayee(document.querySelector('form[data-form="txn"]')));
   observer.observe(document.getElementById("app"), { childList: true });
 
+  // ---------- the board: table screen and phones ----------
+  //
+  // Two ways to play, chosen at setup (state.mode):
+  //   "screen":   a PC or TV shows the big map (board.js) and walks the tokens.
+  //   "physical": the same map is printed and played with real pieces.
+  // Either way each player can hold their own phone: it rolls, draws the cards
+  // and shows that player's Groschen, Glory and gear. A phone knows which player
+  // it is because the player's deviceId matches the phone's.
+
+  const DICE_FACES = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+  const myDevice = () => (window.Sync ? window.Sync.deviceId : "local");
+  const me = () => state.players.find((p) => p.deviceId && p.deviceId === myDevice());
+  const liveRole = () => (window.Sync ? window.Sync.info().role : null);
+  const onlineDevices = () => new Set(window.Sync && liveRole() ? window.Sync.devices() : [myDevice()]);
+  const currentPlayer = () => state.players.length ? state.players[((state.turn % state.players.length) + state.players.length) % state.players.length] : null;
+  const stepOf = (pid) => Number(state.positions[pid]) || 0;
+  const onScreen = () => state.mode === "screen";
+
+  function setView(v) {
+    ui.view = v || null;
+    try { if (v) localStorage.setItem(VIEW_KEY, v); else localStorage.removeItem(VIEW_KEY); } catch (e) { /* ignore */ }
+  }
+
+  // Which screen this device shows.
+  function currentView() {
+    const role = liveRole();
+    if (!state.players.length && !state.mode) return role === "guest" ? "phone" : "setup";
+    const v = ui.view;
+    if (v === "table" && role !== "guest") return "table";
+    if (v === "phone") return "phone";
+    if (v === "companion" && state.players.length) return "companion";
+    if (onScreen() && role !== "guest" && !me()) return "table";
+    if (me() || role === "guest") return "phone";
+    return state.players.length ? "companion" : "table";
+  }
+
+  function renderViewBar(view) {
+    const role = liveRole();
+    const btn = (v, label) => `<button type="button" class="view-btn" data-action="set-view" data-view="${v}" aria-pressed="${view === v}">${label}</button>`;
+    return `
+      <nav class="view-bar" aria-label="Screens">
+        ${role !== "guest" ? btn("table", onScreen() ? "Table screen" : "Map tracker") : ""}
+        ${btn("phone", me() ? `My player · ${esc(me().name)}` : "My player")}
+        ${state.players.length ? btn("companion", "Companion") : ""}
+        <span style="flex:1"></span>
+        ${state.mode && view === "companion" && role !== "guest" ? `<button type="button" class="link" data-action="switch-mode">${onScreen() ? "Play on a printed map instead" : "Show the map on a screen instead"}</button>` : ""}
+      </nav>`;
+  }
+
+  // Seats are only ever handed out here, on the host, so two phones joining at once can't overwrite each other.
+  function claimSeat(msg) {
+    const dev = msg.deviceId || null;
+    if (msg.release) {
+      const p = state.players.find((q) => dev && q.deviceId === dev);
+      if (p) commit(`${p.name} puts their phone away`, (st) => { st.players.find((q) => q.id === p.id).deviceId = null; });
+      return;
+    }
+    if (msg.playerId) {
+      const p = player(msg.playerId);
+      if (!p) return;
+      commit(`${p.name} picks up their phone`, (st) => {
+        st.players.forEach((q) => { if (dev && q.deviceId === dev) q.deviceId = null; });
+        st.players.find((q) => q.id === p.id).deviceId = dev;
+      });
+      sfx("bell");
+      return;
+    }
+    const name = String(msg.name || "").trim().slice(0, 30);
+    if (!name) return;
+    if (state.players.length >= 4) { toast("The table is full: four players at most"); return; }
+    const used = new Set(state.players.map((q) => q.color));
+    const color = /^#[0-9a-f]{6}$/i.test(msg.color || "") && !used.has(msg.color) ? msg.color : (COLORS.find((c) => !used.has(c)) || msg.color || COLORS[0]);
+    const id = uid();
+    commit(`${name} joins the party`, (st) => {
+      st.players.forEach((q) => { if (dev && q.deviceId === dev) q.deviceId = null; });
+      st.players.push({ id, name, color, startCash: DEFAULT_START_CASH, deviceId: dev });
+      st.positions[id] = 0;
+    });
+    sfx("bell");
+  }
+
+  function startJourney() {
+    if (state.players.length < 2) { toast("At least two players are needed"); return; }
+    commit(`The journey begins: ${state.players.map((p) => p.name).join(", ")}. ${state.players[0].name} goes first`, (st) => {
+      st.started = true;
+      st.turn = 0;
+      st.turnPhase = "roll";
+      st.players.forEach((p) => { if (st.positions[p.id] == null) st.positions[p.id] = 0; });
+    });
+    sfx("triumph");
+  }
+
+  function moveCurrent(total, faces) {
+    const p = currentPlayer();
+    if (!p || !state.started || isEnded()) return;
+    const adv = window.Board.advance(stepOf(p.id), total);
+    const rolled = faces ? `rolls ${faces.join(" + ")} = ${total}` : `rolls ${total}`;
+    const where = onScreen() ? ` and walks to step ${adv.to}` : ` and moves ${total} step${total === 1 ? "" : "s"} to step ${adv.to}`;
+    commit(`${p.name} ${rolled}${where}${adv.laps ? ", passing Start" : ""}`, (st) => {
+      st.positions[p.id] = adv.to;
+      st.laps[p.id] = (Number(st.laps[p.id]) || 0) + adv.laps;
+      st.turnPhase = "moved";
+      st.lastMove = { pid: p.id, faces: faces || null, total, from: adv.from, to: adv.to, laps: adv.laps, ts: Date.now() };
+      st.moves = Object.assign({}, st.moves, { [p.id]: { from: adv.from, to: adv.to, total, ts: st.lastMove.ts } });
+    });
+    sfx("dice");
+  }
+
+  function endTurn() {
+    const p = currentPlayer();
+    if (!p) return;
+    const n = state.players.length;
+    const next = (state.turn + 1) % n;
+    const newRound = next === 0;
+    const round = state.round + (newRound ? 1 : 0);
+    const opens = newRound && round % merchantEvery() === 0;
+    const nextName = state.players[next].name;
+    commit(`${p.name} ends their turn. ${newRound ? `Round ${round} begins${opens ? " and the merchant is open" : ""}. ` : ""}${nextName} is next`, (st) => {
+      st.turn = next;
+      st.turnPhase = "roll";
+      if (newRound) st.round = round;
+    });
+    sfx(opens ? "coins" : "bell");
+    if (opens) toast("The merchant is open this round");
+  }
+
+  const drewThisTurn = (pid) => {
+    const d = state.draws[0];
+    return !!(d && d.playerId === pid && state.lastMove && state.lastMove.pid === pid && d.ts >= state.lastMove.ts);
+  };
+
+  function diceHtml(m) {
+    if (!m) return "";
+    const faces = m.faces ? m.faces.map((f) => `<span class="die" aria-hidden="true">${DICE_FACES[f] || f}</span>`).join("") : "";
+    return `<div class="dice-line">${faces}<span class="dice-total">${m.total}</span></div>`;
+  }
+
+  function cardHtml(d, small) {
+    if (!d) return "";
+    const c = cardById(d.cardId);
+    if (!c) return "";
+    return `
+      <article class="scenario-card kind-${c.kind}${small ? " compact" : ""}">
+        <div class="kicker">${esc(CARD_KINDS[c.kind] || c.kind)} · ${esc(pname(d.playerId))}</div>
+        <h3 class="scenario-title">${esc(c.title)}</h3>
+        <p class="scenario-text">${esc(c.text)}</p>
+        <div class="scenario-result">${drawOutcome(d)}</div>
+      </article>`;
+  }
+
+  // ----- the phone -----
+
+  function renderPhone() {
+    const role = liveRole();
+    const info = window.Sync ? window.Sync.info() : {};
+    const mine = me();
+    if (role === "guest" && info.status !== "joined" && !state.players.length) {
+      return `<div class="card phone"><h2>Joining the table…</h2><p>${esc(info.detail || LIVE_TEXT[info.status] || "")}</p>
+        <button class="btn ghost" data-action="open-live">Live play settings</button></div>`;
+    }
+    if (!mine) return renderSeatPicker();
+
+    const e = economy(mine.id);
+    const kit = kitItems(mine.id);
+    const clues = state.clues.filter((c) => c.discovererId === mine.id).length;
+    const cur = currentPlayer();
+    const myTurn = state.started && cur && cur.id === mine.id && !isEnded();
+    const m = state.lastMove;
+
+    let turn;
+    if (!state.started) {
+      turn = `<p class="phone-wait">You're at the table. The game starts when everyone has joined and the table screen presses <strong>Start the journey</strong>.</p>`;
+    } else if (isEnded()) {
+      turn = `<p class="phone-wait">The campaign is over. Open the Companion for the finale.</p>`;
+    } else if (!myTurn) {
+      turn = `<p class="phone-wait"><span class="dot" style="background:${esc(cur.color)}"></span> Waiting for <strong>${esc(cur.name)}</strong> to play.</p>
+        ${m ? `<p class="muted">Last roll: ${esc(pname(m.pid))} rolled ${m.total} to step ${m.to}.</p>` : ""}`;
+    } else if (state.turnPhase !== "moved") {
+      turn = `
+        <p class="phone-go">Your turn!</p>
+        <button type="button" class="btn big" data-action="roll-move">🎲 Roll ${window.Board.DICE.count}d${window.Board.DICE.sides}</button>
+        <form class="row manual-roll" data-form="manual-move">
+          <label class="field">Rolled real dice? Total<input type="number" name="total" min="1" max="60" inputmode="numeric" required></label>
+          <button class="btn ghost" type="submit">Move</button>
+        </form>`;
+    } else {
+      const drawn = drewThisTurn(mine.id);
+      turn = `
+        ${diceHtml(m)}
+        <p class="phone-go">${onScreen() ? `Your token walks to <strong>step ${m.to}</strong>.` : `Move your piece <strong>${m.total} step${m.total === 1 ? "" : "s"}</strong>, to <strong>step ${m.to}</strong> on the map.`}${m.laps ? " You passed Start." : ""}</p>
+        <p class="muted">Now draw a scenario card here, or turn over one of your paper cards.</p>
+        <div class="row">
+          ${drawn ? "" : `<button type="button" class="btn" data-action="draw-card" data-player="${mine.id}">Draw a scenario card</button>`}
+          <button type="button" class="btn ${drawn ? "" : "ghost"}" data-action="end-turn">End my turn</button>
+        </div>
+        ${drawn ? cardHtml(state.draws[0]) : ""}`;
+    }
+
+    const lastMine = state.draws.find((d) => d.playerId === mine.id);
+    return `
+      <div class="phone">
+        <div class="card phone-head" style="--pc:${esc(mine.color)}">
+          <div class="phone-name"><span class="token-dot" style="background:${esc(mine.color)}">${esc(mine.name.trim()[0] || "?").toUpperCase()}</span>${esc(mine.name)}</div>
+          <div class="muted">${statusLabel(state.status)} · Round ${state.round} · Step ${stepOf(mine.id)} of ${window.Board.STEPS - 1}${state.laps[mine.id] ? ` · Lap ${state.laps[mine.id] + 1}` : ""}</div>
+        </div>
+        <div class="card phone-turn">${turn}</div>
+        <div class="stat-grid">
+          <div class="stat"><span class="stat-label">Groschen</span><span class="stat-val">${fmt(e.balance)}</span></div>
+          <div class="stat"><span class="stat-label">Glory</span><span class="stat-val">${gloryOf(mine.id)}</span></div>
+          <div class="stat"><span class="stat-label">Clues found</span><span class="stat-val">${clues}</span></div>
+          <div class="stat wide"><span class="stat-label">Weapon</span><span class="stat-val small">${esc(kit.weapon ? kit.weapon.name : "—")}</span></div>
+          <div class="stat wide"><span class="stat-label">Armour</span><span class="stat-val small">${esc(kit.armour ? kit.armour.name : "—")}</span></div>
+        </div>
+        ${lastMine && !(myTurn && drewThisTurn(mine.id)) ? `<div class="card"><h3>Your last card</h3>${cardHtml(lastMine, true)}</div>` : ""}
+        <p class="note">The merchant, combat and the shared records are in the <button type="button" class="link" data-action="set-view" data-view="companion">Companion</button>.
+          Not ${esc(mine.name)}? <button type="button" class="link" data-action="leave-seat">Change player</button></p>
+      </div>`;
+  }
+
+  function renderSeatPicker() {
+    const online = onlineDevices();
+    const seats = state.players.map((p) => {
+      const taken = p.deviceId && p.deviceId !== myDevice() && online.has(p.deviceId);
+      return `<button type="button" class="draw-btn" data-action="take-seat" data-player="${p.id}" style="--pc:${esc(p.color)}">
+        <span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}${p.deviceId ? `<span class="muted"> · ${taken ? "on another phone" : "has a phone"}</span>` : ""}</button>`;
+    }).join("");
+    const used = new Set(state.players.map((p) => p.color));
+    const colour = COLORS.find((c) => !used.has(c)) || COLORS[0];
+    const role = liveRole();
+    return `
+      <div class="card phone">
+        <h2>Who are you?</h2>
+        ${seats ? `<div class="draw-buttons">${seats}</div>` : '<p class="muted">Nobody has joined yet.</p>'}
+        ${state.players.length < 4 ? `
+          <h3>${seats ? "Or join as someone new" : "Join the party"}</h3>
+          <form class="row" data-form="seat-new">
+            <input type="color" name="color" value="${colour}" aria-label="Your colour">
+            <label class="field" style="flex:1">Your name<input name="name" maxlength="30" required autocomplete="nickname"></label>
+            <button class="btn" type="submit">Join</button>
+          </form>` : '<p class="note">The table is full (four players).</p>'}
+        ${!role ? '<p class="note">To hold your own phone, open <button type="button" class="link" data-action="open-live">Play together live</button> and join with the code on the table screen.</p>' : ""}
+      </div>`;
+  }
+
+  // ----- the table screen (PC or TV) -----
+
+  function renderTable() {
+    const root = $("#table");
+    const mapEl = $(".table-map", root);
+    const key = "art";
+    if (ui.mapDrawn !== key) {
+      mapEl.innerHTML = window.Board.svg({ tokens: true });
+      ui.mapDrawn = key;
+      ui.tokenAt = {};
+      ui.camera = null;
+    }
+    // The PC hosts the live game so phones can join it.
+    if (window.Sync && !liveRole() && !ui.autoHosted) { ui.autoHosted = true; window.Sync.host(); }
+    $(".table-side", root).innerHTML = renderTableSide();
+    updateTokens();
+  }
+
+  function joinBox() {
+    if (!window.Sync) return "";
+    const info = window.Sync.info();
+    if (info.role !== "host") {
+      if (info.status === "error") return `<div class="join-box"><p class="live-error">${esc(info.detail)}</p><button class="btn small" data-action="table-retry">Try again</button></div>`;
+      return `<div class="join-box"><p class="muted">Opening the table for phones…</p></div>`;
+    }
+    const link = window.Sync.joinLink();
+    let qr = "";
+    if (window.qrcode) {
+      try { const q = window.qrcode(0, "M"); q.addData(link); q.make(); qr = q.createSvgTag({ scalable: true, margin: 2 }); } catch (e) { qr = ""; }
+    }
+    const big = !state.started;
+    return `
+      <div class="join-box${big ? " big" : ""}">
+        ${qr ? `<div class="qr" role="img" aria-label="QR code to join">${qr}</div>` : ""}
+        <div>
+          <div class="kicker">Join on your phone</div>
+          <div class="join-code">${esc(info.code)}</div>
+          <p class="muted join-hint">Scan the code, or open <strong>Play together live</strong> on a phone and enter ${esc(info.code)}.</p>
+        </div>
+      </div>`;
+  }
+
+  function renderTableSide() {
+    const online = onlineDevices();
+    const cur = currentPlayer();
+    const players = state.players.map((p) => {
+      const here = p.deviceId && online.has(p.deviceId);
+      const turnHere = state.started && cur && cur.id === p.id;
+      return `<li class="${turnHere ? "turn" : ""}">
+        <span class="token-dot" style="background:${esc(p.color)}">${esc((p.name.trim()[0] || "?").toUpperCase())}</span>
+        <span class="tp-name">${esc(p.name)}<span class="tp-sub">${here ? '<span class="on">● phone connected</span>' : p.deviceId ? '<span class="off">○ phone away</span>' : '<span class="off">no phone</span>'}</span>
+          ${state.started ? `<span class="tp-step">Step <strong>${stepOf(p.id)}</strong> / ${window.Board.STEPS - 1} · lap ${(Number(state.laps[p.id]) || 0) + 1}${state.moves[p.id] ? ` · last move +${state.moves[p.id].total}` : ""}</span>
+          <span class="tp-bar"><span style="width:${(stepOf(p.id) / window.Board.STEPS * 100).toFixed(1)}%;background:${esc(p.color)}"></span></span>` : ""}</span>
+        <span class="tp-num" title="Groschen">${fmt(economy(p.id).balance)}<small>gr</small></span>
+        <span class="tp-num" title="Glory">${gloryOf(p.id)}<small>♛</small></span>
+      </li>`;
+    }).join("");
+
+    let middle;
+    if (!state.started) {
+      const used = new Set(state.players.map((p) => p.color));
+      middle = `
+        <p class="note">Players appear here as they join from their phones.</p>
+        <button type="button" class="btn big" data-action="start-journey" ${state.players.length < 2 ? "disabled" : ""}>Start the journey</button>
+        ${state.players.length < 2 ? '<p class="muted">At least two players are needed.</p>' : ""}
+        ${state.players.length < 4 ? `<details class="add-here"><summary>Add a player without a phone</summary>
+          <form class="row" data-form="table-add"><input type="color" name="color" value="${COLORS.find((c) => !used.has(c)) || COLORS[0]}" aria-label="Colour">
+          <input name="name" maxlength="30" placeholder="Name" required><button class="btn small" type="submit">Add</button></form></details>` : ""}`;
+    } else {
+      const m = state.lastMove;
+      const last = state.draws[0];
+      const showCard = last && m && last.ts >= m.ts;
+      middle = `
+        <div class="turn-box" style="--pc:${esc(cur ? cur.color : "#888")}">
+          <div class="kicker">Round ${state.round} · ${statusLabel(state.status)}</div>
+          <div class="turn-name">${isEnded() ? "The campaign is over" : `${esc(cur.name)}'s turn`}</div>
+          ${m ? `${diceHtml(m)}<div class="muted">${esc(pname(m.pid))} walked from step ${m.from} to step ${m.to}${m.laps ? ", passing Start" : ""}</div>` : '<div class="muted">Roll on your phone to move.</div>'}
+        </div>
+        ${showCard ? cardHtml(last, true) : ""}
+        <div class="row table-controls">
+          ${cur && !isEnded() && !(cur.deviceId && online.has(cur.deviceId)) ? `${state.turnPhase === "moved"
+            ? `<button class="btn small" data-action="draw-card" data-player="${cur.id}" ${drewThisTurn(cur.id) ? "disabled" : ""}>Draw for ${esc(cur.name)}</button>`
+            : `<button class="btn small" data-action="roll-move">Roll for ${esc(cur.name)}</button>`}` : ""}
+          ${cur && !isEnded() ? `<button class="btn small ghost" data-action="end-turn">${state.turnPhase === "moved" ? "End" : "Skip"} ${esc(cur.name)}'s turn</button>` : ""}
+        </div>
+        ${onScreen() ? "" : '<p class="note">Tracking the printed map: move your real pieces to the same steps shown here.</p>'}
+        <details class="add-here"><summary>Move a token by hand</summary>
+          <form class="row" data-form="set-step"><select name="playerId">${playerOptions(cur && cur.id)}</select>
+          <input type="number" name="step" min="0" max="${window.Board.STEPS - 1}" placeholder="Step" required style="width:6em"><button class="btn small" type="submit">Move</button></form>
+          <p class="muted" style="font-size:.85rem;margin:.3rem 0 0">For cards that send someone to a step, or to match the printed map. Start is step 0.</p></details>`;
+    }
+
+    return `
+      <div class="table-title">Chronicle of Bohemia</div>
+      ${joinBox()}
+      <ul class="table-players">${players || '<li class="muted">Nobody yet.</li>'}</ul>
+      ${middle}
+      <div class="table-foot">
+        <button class="link" data-action="set-view" data-view="companion" ${state.players.length ? "" : "disabled"}>Companion</button>
+        ${state.started ? `<button class="link" data-action="toggle-follow">${ui.follow ? "Show the whole map" : "Follow the turn"}</button>` : ""}
+        <button class="link" data-action="map-print">Print the map</button>
+        <button class="link" data-action="map-download">Download the map picture</button>
+        <button class="link" data-action="open-live">Live play</button>
+        <button class="link" data-action="open-guide">Guide</button>
+      </div>`;
+  }
+
+  // Walk each token along the road to its step, one hop at a time.
+  function updateTokens() {
+    const layer = $("#table .tokens");
+    if (!layer) return;
+    const ids = new Set(state.players.map((p) => p.id));
+    layer.querySelectorAll(".tok").forEach((t) => { if (!ids.has(t.dataset.pid)) t.remove(); });
+    state.players.forEach((p) => {
+      let t = layer.querySelector(`.tok[data-pid="${p.id}"]`);
+      if (!t) {
+        layer.insertAdjacentHTML("beforeend", window.Board.tokenSvg(p));
+        t = layer.lastElementChild;
+        ui.tokenAt[p.id] = stepOf(p.id);
+      }
+      t.querySelector("circle").setAttribute("fill", p.color);
+    });
+    const trails = $("#table .trails");
+    if (trails) {
+      const lastPid = state.lastMove && state.lastMove.pid;
+      trails.innerHTML = state.players.filter((p) => state.moves[p.id] && p.id !== lastPid)
+        .concat(state.players.filter((p) => p.id === lastPid && state.moves[p.id]))
+        .map((p) => window.Board.trailSvg(p.color, state.moves[p.id].from, state.moves[p.id].to, p.id === lastPid)).join("");
+    }
+    const n = window.Board.STEPS;
+    const walking = state.players.some((p) => ui.tokenAt[p.id] !== stepOf(p.id));
+    if (walking && !ui.walkTimer) {
+      const hop = () => {
+        let more = false;
+        state.players.forEach((p) => {
+          const at = ui.tokenAt[p.id], to = stepOf(p.id);
+          if (at === to) return;
+          const ahead = (to - at + n) % n;
+          ui.tokenAt[p.id] = ahead > 0 && ahead <= 24 ? (at + 1) % n : to; // long jumps (undo, edits) skip the walk
+          if (ui.tokenAt[p.id] !== to) more = true;
+        });
+        placeTokens();
+        sfx("step");
+        ui.walkTimer = more ? setTimeout(hop, 240) : null;
+      };
+      ui.walkTimer = setTimeout(hop, 150);
+    }
+    placeTokens();
+  }
+
+  function placeTokens() {
+    const layer = $("#table .tokens");
+    if (!layer) return;
+    const byStep = {};
+    state.players.forEach((p) => { const s = ui.tokenAt[p.id] || 0; (byStep[s] = byStep[s] || []).push(p.id); });
+    const cur = currentPlayer();
+    Object.entries(byStep).forEach(([s, pids]) => {
+      const pt = window.Board.steps[s] || window.Board.steps[0];
+      const offs = window.Board.tokenOffsets(pids.length);
+      pids.forEach((pid, k) => {
+        const t = layer.querySelector(`.tok[data-pid="${pid}"]`);
+        if (!t) return;
+        t.setAttribute("transform", `translate(${pt.x + offs[k][0]},${pt.y + offs[k][1]})`);
+        const badge = t.querySelector(".badge");
+        if (badge) badge.textContent = String(ui.tokenAt[pid] || 0);
+        const tag = t.querySelector(".tag");
+        if (tag) tag.style.display = state.started && k === 0 ? "" : "none";
+        t.classList.toggle("active", !!(state.started && cur && cur.id === pid));
+      });
+    });
+    // the player whose turn it is is drawn on top
+    const active = layer.querySelector(".tok.active");
+    if (active) layer.appendChild(active);
+    aimCamera();
+  }
+
+  // On the table screen the map zooms in on the player whose turn it is, so 180 steps stay readable.
+  function aimCamera() {
+    const svg = $("#table .table-map svg");
+    if (!svg) return;
+    const B = window.Board;
+    let target = [0, 0, B.W, B.H];
+    const cur = currentPlayer();
+    if (ui.follow && state.started && cur && !isEnded()) {
+      const w = B.W * 0.65, h = B.H * 0.65;
+      const pt = B.steps[ui.tokenAt[cur.id] || 0];
+      target = [Math.min(Math.max(pt.x - w / 2, 0), B.W - w), Math.min(Math.max(pt.y - h / 2, 0), B.H - h), w, h];
+    }
+    const from = (ui.camera || [0, 0, B.W, B.H]).slice();
+    if (from.every((v, i) => Math.abs(v - target[i]) < 0.5)) { svg.setAttribute("viewBox", target.join(" ")); ui.camera = target; return; }
+    cancelAnimationFrame(ui.cameraFrame);
+    const t0 = performance.now(), dur = 600;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      ui.camera = from.map((v, i) => v + (target[i] - v) * e);
+      svg.setAttribute("viewBox", ui.camera.map((v) => v.toFixed(1)).join(" "));
+      if (k < 1) ui.cameraFrame = requestAnimationFrame(step);
+    };
+    ui.cameraFrame = requestAnimationFrame(step);
+  }
+
+  function printMap() {
+    const w = window.open("", "_blank");
+    if (!w) { toast("Allow pop-ups to print the map"); return; }
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>The Silver Road board</title>
+      <style>@page{size:landscape;margin:6mm}html,body{margin:0;height:100%}img{display:block;width:100%;height:100%;object-fit:contain}</style></head>
+      <body><img src="${new URL(window.Board.ART.src, location.href).href}" alt="The Silver Road board"></body></html>`);
+    w.document.close();
+    const img = w.document.querySelector("img");
+    const go = () => { w.focus(); w.print(); };
+    if (img.complete) go(); else img.addEventListener("load", go);
+  }
+
   // ---------- live play ----------
 
   let pendingRender = false;
   const editingInApp = () => {
     const el = document.activeElement;
-    return el && $("#app").contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+    return el && ($("#app").contains(el) || $("#table").contains(el)) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
   };
 
   // Hooks for sync.js: hand over the game, and take in a change from another phone.
   window.KCD2 = {
     getState: () => state,
+    claimSeat: (msg) => claimSeat(msg),
     applyRemote(incoming) {
       const prevDraw = state.draws && state.draws[0] && state.draws[0].id;
       state = Object.assign(blankState(), incoming);
@@ -1523,7 +2067,7 @@
       const draw = state.draws[0];
       if (draw && draw.id !== prevDraw) { ui.flipId = draw.id; sfx("flip"); }
       // Don't wipe out something a player is typing; redraw when they leave the field.
-      if (editingInApp()) pendingRender = true; else render();
+      if (editingInApp()) { pendingRender = true; if (currentView() === "table") updateTokens(); } else render();
       ui.flipId = null;
       renderLiveIndicator();
     },
@@ -1607,7 +2151,20 @@
     if (typeof dlg.showModal === "function") { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute("open", "");
   }
 
-  document.addEventListener("sync-status", () => { renderLive(); renderLiveIndicator(); });
+  document.addEventListener("sync-status", () => {
+    const info = window.Sync.info();
+    if (ui.closeLiveOnJoin && info.status === "joined") {
+      ui.closeLiveOnJoin = false;
+      if ($("#live").open) $("#live").close();
+      setView("phone");
+    }
+    renderLive();
+    renderLiveIndicator();
+    const view = currentView();
+    if (editingInApp()) pendingRender = true;
+    else if (view === "table") renderTable();
+    else if (view === "phone") render();
+  });
   $("#live").addEventListener("click", (ev) => { if (ev.target === ev.currentTarget) ev.currentTarget.close(); });
 
   // ---------- sound toggle ----------
@@ -1646,7 +2203,11 @@
     if (joinParam) {
       history.replaceState(null, "", location.pathname);
       const info = window.Sync.info();
-      if (!(info.role === "guest" && info.code === joinParam.toUpperCase())) { ui.joinCode = joinParam.toUpperCase(); openLive(); }
+      if (!(info.role === "guest" && info.code === joinParam.toUpperCase())) {
+        // a phone with no game of its own (the usual case after scanning the table's QR code) joins straight away
+        if (!state.players.length && !state.mode) { ui.closeLiveOnJoin = true; window.Sync.join(joinParam); }
+        else { ui.joinCode = joinParam.toUpperCase(); openLive(); }
+      }
     } else {
       window.Sync.resume();
     }
