@@ -12,6 +12,7 @@
   const LIB = "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js";
   const PREFIX = "kcd2-chronicle-";
   const SESSION_KEY = "kcd2-live";
+  const DEVICE_KEY = "kcd2-device";
   const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
   let peer = null;
@@ -25,6 +26,17 @@
   let hostRetries = 0;
 
   const app = () => window.KCD2;
+
+  // A lasting id for this phone or PC, so the table can tell which players are here.
+  const deviceId = (() => {
+    let id = null;
+    try { id = localStorage.getItem(DEVICE_KEY); } catch (e) { /* ignore */ }
+    if (!id) {
+      id = "d" + Math.random().toString(36).slice(2, 10);
+      try { localStorage.setItem(DEVICE_KEY, id); } catch (e) { /* ignore */ }
+    }
+    return id;
+  })();
   const notify = () => document.dispatchEvent(new CustomEvent("sync-status"));
   const setStatus = (s, d = "") => { status = s; detail = d; notify(); };
 
@@ -59,7 +71,12 @@
   }
 
   function onData(data, from) {
-    if (!data || data.type !== "state" || !data.state || !Array.isArray(data.state.players)) return;
+    if (!data) return;
+    // a phone says which device it is, so the table can show who is connected
+    if (data.type === "hello" && role === "host") { from.deviceId = String(data.deviceId || ""); notify(); return; }
+    // a phone asks to take a seat; only the host adds players, so two phones joining at once can't overwrite each other
+    if (data.type === "claim" && role === "host") { app().claimSeat(Object.assign({}, data, { deviceId: from.deviceId || data.deviceId })); return; }
+    if (data.type !== "state" || !data.state || !Array.isArray(data.state.players)) return;
     app().applyRemote(data.state);
     // the host passes each change on to every other phone
     if (role === "host") guests.forEach((c) => { if (c !== from && c.open) c.send(data); });
@@ -128,7 +145,7 @@
   function connectToHost() {
     if (role !== "guest" || !peer) return;
     hostConn = peer.connect(PREFIX + code, { reliable: true });
-    hostConn.on("open", () => setStatus("joined"));
+    hostConn.on("open", () => { hostConn.send({ type: "hello", deviceId }); setStatus("joined"); });
     hostConn.on("data", (d) => onData(d, hostConn));
     hostConn.on("close", () => {
       if (role !== "guest") return;
@@ -162,6 +179,23 @@
     else if (role === "guest" && hostConn && hostConn.open) hostConn.send(msg);
   }
 
+  // Ask for a seat at the table: { playerId } to take an existing player, or { name, color } to add one.
+  function claim(seat) {
+    const msg = Object.assign({ type: "claim", deviceId }, seat);
+    if (role === "guest") {
+      if (hostConn && hostConn.open) { hostConn.send(msg); return true; }
+      return false;
+    }
+    app().claimSeat(msg);
+    return true;
+  }
+
+  // Devices connected right now (the host's own device included).
+  function devices() {
+    if (role === "guest") return [deviceId];
+    return [deviceId, ...guests.filter((c) => c.open && c.deviceId).map((c) => c.deviceId)];
+  }
+
   // Pick up where this device left off after a refresh.
   function resume() {
     let saved = null;
@@ -171,7 +205,7 @@
   }
 
   window.Sync = {
-    host, join, leave, push, resume,
+    host, join, leave, push, resume, claim, devices, deviceId,
     info: () => ({ role, code, status, detail, guests: guests.filter((c) => c.open).length }),
     joinLink: () => `${location.origin}${location.pathname}?join=${code}`,
   };

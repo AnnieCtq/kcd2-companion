@@ -104,6 +104,8 @@
     clue: () => { pluck(587.33, 0); pluck(880, 0.12); pluck(783.99, 0.26, 0.18); },
     // chapter change: a church bell
     bell: () => bell(220),
+    dice: () => [0, 0.08, 0.17, 0.23, 0.31].forEach((s, i) => noise({ start: s, dur: 0.05, vol: 0.22 - i * 0.03, from: 2600, to: 900 })),
+    step: () => tone({ freq: 660, type: "triangle", dur: 0.06, vol: 0.06 }),
     // campaign success: full fanfare over a bell
     triumph: () => { bell(196, 0, 0.15); [[392, 0, 0.18], [392, 0.2, 0.12], [523.25, 0.34, 0.18], [659.25, 0.54, 0.18], [783.99, 0.74, 0.7]].forEach(([f, s, d]) => horn(f, s, d, 0.16)); },
     // unresolved: a slow, low minor toll
