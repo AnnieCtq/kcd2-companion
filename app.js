@@ -1283,6 +1283,7 @@
     if (a === "close-guide") { $("#guide").close(); return; }
     if (a === "draw-card") { drawCard(el.dataset.player); return; }
     if (a === "set-view") { setView(el.dataset.view); render(); return; }
+    if (a === "open-tab") { ui.tab = el.dataset.tab; setView("companion"); render(); window.scrollTo(0, 0); return; }
     if (a === "roll-move") { const r = window.Board.rollDice(); moveCurrent(r.total, r.faces); return; }
     if (a === "end-turn") { endTurn(); return; }
     if (a === "start-journey") { startJourney(); return; }
@@ -1752,8 +1753,7 @@
     if (!mine) return renderSeatPicker();
 
     const e = economy(mine.id);
-    const kit = kitItems(mine.id);
-    const clues = state.clues.filter((c) => c.discovererId === mine.id).length;
+    const myClues = state.clues.filter((c) => c.discovererId === mine.id);
     const cur = currentPlayer();
     const myTurn = state.started && cur && cur.id === mine.id && !isEnded();
     const m = state.lastMove;
@@ -1798,13 +1798,62 @@
         <div class="stat-grid">
           <div class="stat"><span class="stat-label">Groschen</span><span class="stat-val">${fmt(e.balance)}</span></div>
           <div class="stat"><span class="stat-label">Glory</span><span class="stat-val">${gloryOf(mine.id)}</span></div>
-          <div class="stat"><span class="stat-label">Clues found</span><span class="stat-val">${clues}</span></div>
-          <div class="stat wide"><span class="stat-label">Weapon</span><span class="stat-val small">${esc(kit.weapon ? kit.weapon.name : "—")}</span></div>
-          <div class="stat wide"><span class="stat-label">Armour</span><span class="stat-val small">${esc(kit.armour ? kit.armour.name : "—")}</span></div>
+          <div class="stat"><span class="stat-label">Clues found</span><span class="stat-val">${myClues.length}</span></div>
         </div>
+        ${renderPhoneKit(mine.id)}
+        <div class="phone-links">
+          <button type="button" class="btn ghost" data-action="open-tab" data-tab="armoury">⚖ Merchant${merchantOpen() ? " · open now" : ""}</button>
+          <button type="button" class="btn ghost" data-action="open-tab" data-tab="combat">⚔ Combat</button>
+        </div>
+        ${renderPhoneRecords(mine.id, e, myClues)}
         ${lastMine && !(myTurn && drewThisTurn(mine.id)) ? `<div class="card"><h3>Your last card</h3>${cardHtml(lastMine, true)}</div>` : ""}
-        <p class="note">The merchant, combat and the shared records are in the <button type="button" class="link" data-action="set-view" data-view="companion">Companion</button>.
+        <p class="note">Everyone's records, the finale and the chronicle are in the <button type="button" class="link" data-action="set-view" data-view="companion">Companion</button>.
           Not ${esc(mine.name)}? <button type="button" class="link" data-action="leave-seat">Change player</button></p>
+      </div>`;
+  }
+
+  // Weapon and armour with their fight numbers, for one player's phone.
+  function renderPhoneKit(pid) {
+    const { weapon, armour } = kitItems(pid);
+    const f = playerFighter(pid);
+    const slash = f.hit - f.hitPenalty;
+    return `
+      <div class="card phone-kit">
+        <h3>Your gear</h3>
+        <div class="kit-line"><span class="kit-icon" aria-hidden="true">⚔</span><div><strong>${esc(weapon ? weapon.name : "None")}</strong><div class="muted">${weapon ? weaponStats(weapon) : ""}</div></div></div>
+        <div class="kit-line"><span class="kit-icon" aria-hidden="true">⛨</span><div><strong>${esc(armour ? armour.name : "None")}</strong><div class="muted">${armour ? armourStats(armour) : ""}</div></div></div>
+        <p class="note" style="margin-bottom:0">In a fight: you roll d20 ${slash >= 0 ? "+" : "−"} ${Math.abs(slash)} to slash, and foes need <strong>${(RULES().baseTarget || 10) + f.defence}</strong> to hit you. You have ${f.hp} HP.</p>
+      </div>`;
+  }
+
+  // Glory, money and clue history for one player's phone.
+  function renderPhoneRecords(pid, e, clues) {
+    const glory = state.glory.filter((g) => g.playerId === pid).slice().reverse();
+    const money = state.txns.filter((t) => t.playerId === pid || (t.type === "rent" && t.payeeId === pid)).slice().reverse();
+    const row = (label, note, amount) => `<li><span class="rec-what">${esc(label)}${note ? `<span class="muted"> · ${esc(note)}</span>` : ""}</span><span class="rec-num ${amount < 0 ? "neg" : "pos"}">${signed(amount)}</span></li>`;
+    const gloryRows = glory.map((g) => row((gloryCat(g.category) || {}).label || g.category, g.note, g.amount)).join("");
+    const moneyRows = money.map((t) => {
+      const tt = txnType(t.type) || { label: t.type, sign: 1 };
+      const received = t.type === "rent" && t.payeeId === pid && t.playerId !== pid;
+      const amount = received ? t.amount : tt.sign * t.amount;
+      return row(received ? `Rent from ${pname(t.playerId)}` : tt.label, t.note, amount);
+    }).join("");
+    const clueRows = clues.map((c) => `<li><span class="rec-what">${esc(c.title)}<span class="muted"> · ${statusLabel(c.chapter)}</span></span><span class="rec-num">${c.spent ? "spent" : "unspent"}</span></li>`).join("");
+    const party = state.clues.length, unspent = state.clues.filter((c) => !c.spent).length;
+    return `
+      <div class="card phone-records">
+        <details>
+          <summary>Glory history <span class="muted">· ${gloryOf(pid)} Glory</span></summary>
+          ${gloryRows ? `<ul class="rec-list">${gloryRows}</ul>` : '<p class="muted">No Glory yet.</p>'}
+        </details>
+        <details>
+          <summary>Money history <span class="muted">· ${gr(e.balance)}</span></summary>
+          <ul class="rec-list"><li><span class="rec-what">Starting purse</span><span class="rec-num">${fmt(e.start)}</span></li>${moneyRows}</ul>
+        </details>
+        <details>
+          <summary>Your clues <span class="muted">· ${clues.length} of the party's ${party}, ${unspent} unspent</span></summary>
+          ${clueRows ? `<ul class="rec-list">${clueRows}</ul>` : '<p class="muted">You have not found a clue yet.</p>'}
+        </details>
       </div>`;
   }
 
@@ -1881,11 +1930,14 @@
     const players = state.players.map((p) => {
       const here = p.deviceId && online.has(p.deviceId);
       const turnHere = state.started && cur && cur.id === p.id;
+      const kit = kitItems(p.id);
+      const clues = state.clues.filter((c) => c.discovererId === p.id).length;
       return `<li class="${turnHere ? "turn" : ""}">
         <span class="token-dot" style="background:${esc(p.color)}">${esc((p.name.trim()[0] || "?").toUpperCase())}</span>
         <span class="tp-name">${esc(p.name)}<span class="tp-sub">${here ? '<span class="on">● phone connected</span>' : p.deviceId ? '<span class="off">○ phone away</span>' : '<span class="off">no phone</span>'}</span>
           ${state.started ? `<span class="tp-step">Step <strong>${stepOf(p.id)}</strong> / ${window.Board.STEPS - 1} · lap ${(Number(state.laps[p.id]) || 0) + 1}${state.moves[p.id] ? ` · last move +${state.moves[p.id].total}` : ""}</span>
-          <span class="tp-bar"><span style="width:${(stepOf(p.id) / window.Board.STEPS * 100).toFixed(1)}%;background:${esc(p.color)}"></span></span>` : ""}</span>
+          <span class="tp-bar"><span style="width:${(stepOf(p.id) / window.Board.STEPS * 100).toFixed(1)}%;background:${esc(p.color)}"></span></span>` : ""}
+          <span class="tp-gear"><span title="Weapon">⚔ ${esc(kit.weapon ? kit.weapon.name : "None")}</span> <span title="Armour">⛨ ${esc(kit.armour ? kit.armour.name : "None")}</span> <span title="Clues found">🔍 ${clues} clue${clues === 1 ? "" : "s"}</span></span></span>
         <span class="tp-num" title="Groschen">${fmt(economy(p.id).balance)}<small>gr</small></span>
         <span class="tp-num" title="Glory">${gloryOf(p.id)}<small>♛</small></span>
       </li>`;
@@ -1928,6 +1980,11 @@
     return `
       <div class="table-title">Chronicle of Bohemia</div>
       ${joinBox()}
+      ${state.players.length ? `<div class="table-campaign">
+        <span><strong>${statusLabel(state.status)}</strong> · Round ${state.round}</span>
+        <span>${merchantLine()}</span>
+        <span>Party clues: <strong>${state.clues.length}</strong>, ${state.clues.filter((c) => !c.spent).length} unspent</span>
+      </div>` : ""}
       <ul class="table-players">${players || '<li class="muted">Nobody yet.</li>'}</ul>
       ${middle}
       <div class="table-foot">

@@ -434,3 +434,17 @@ body[data-view="phone"] .motto { display: none; }
   .table-map { height: 70vw; }
   .table-side { border-left: 0; border-top: 3px solid var(--rule); }
 }
+
+/* Phone: full stats */
+.phone-kit h3 { margin-top: 0; }
+.phone-links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.phone-records details { border-top: 1px dotted var(--rule); padding: 8px 0; }
+.phone-records details:first-child { border-top: 0; padding-top: 0; }
+.phone-records summary { cursor: pointer; font-family: var(--display); font-weight: 700; }
+.rec-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: .92rem; }
+.rec-list li { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--rule); padding-bottom: 3px; }
+.rec-num { font-family: var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Table screen: campaign line and gear */
+.table-campaign { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--paper-2); font-size: .9rem; }
+.tp-gear { font-weight: 400; font-size: .8rem; color: var(--ink-soft); }
+.tp-gear span { white-space: nowrap; margin-right: 6px; }
